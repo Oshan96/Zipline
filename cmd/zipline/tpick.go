@@ -12,7 +12,9 @@ import (
 // (file priorities, and each file's first and last pieces when asked), then either in order
 // ("Download in order", for watching while it downloads) or rarest first. When every block
 // left has been asked for, the endgame asks a second peer for the slow ones and cancels the
-// spare request as soon as one copy arrives (libtorrent's strict endgame).
+// spare request as soon as one copy arrives (libtorrent's strict endgame). Pieces just ahead of
+// where a player reads (watch.go) come before everything else, in order, and their slow blocks
+// are asked of a second peer straight away, so playback doesn't wait for the endgame.
 
 // Piece priorities (tx.prio): 0 = not wanted.
 const (
@@ -20,6 +22,7 @@ const (
 	prioNormal = 2
 	prioHigh   = 3
 	prioEnds   = 4 // a file's first and last pieces, with "First and last pieces first"
+	prioWatch  = 5 // just ahead of where a player reads (watch.go)
 
 	seqSpread = 4   // downloading in order: the rarest of the next few pieces, so one slow peer doesn't hold up the rest
 	maxConns  = 250 // connections to peers, all torrents together (each has at most Options' "peers per torrent")
@@ -34,6 +37,8 @@ type tx struct {
 	seq     bool   // download in order
 	ends    bool   // each file's first and last pieces first
 	seqFrom int    // downloading in order: no piece before this one is still missing
+
+	watch map[*watchReader]watchSpot // pieces players are about to read (watch.go)
 
 	memHeld int64 // piece memory this torrent holds (tdisk.go)
 	writing int   // whole pieces being checked or waiting to be written
@@ -162,6 +167,21 @@ func (t *torrent) setPick(fprio []int8, seq, ends *bool) {
 	}
 }
 
+// pprio is a piece's priority for picking: its own, or prioWatch when a player is about to read
+// it (pieces that aren't wanted stay at 0). Caller holds t.mu.
+func (t *torrent) pprio(i int) int8 {
+	p := t.prio[i]
+	if p == 0 || len(t.watch) == 0 {
+		return p
+	}
+	for _, w := range t.watch {
+		if i >= w.from && i <= w.to {
+			return prioWatch
+		}
+	}
+	return p
+}
+
 // ---------------------------------------------------------------- choosing blocks
 
 // markAsked notes a request for block b of a piece. Caller holds t.mu.
@@ -187,10 +207,10 @@ func (ps *pieceState) firstFree() int {
 
 // startedBefore says whether started piece i should be worked on before piece j. Caller holds t.mu.
 func (t *torrent) startedBefore(i int, a *pieceState, j int, b *pieceState) bool {
-	if t.prio[i] != t.prio[j] {
-		return t.prio[i] > t.prio[j]
+	if pi, pj := t.pprio(i), t.pprio(j); pi != pj {
+		return pi > pj
 	}
-	if t.seq || a.got == b.got {
+	if t.seq || t.pprio(i) == prioWatch || a.got == b.got {
 		return i < j
 	}
 	return a.got > b.got
@@ -215,7 +235,11 @@ func (t *torrent) nextBlock(p *tpeer) (blockKey, bool) {
 			return blockKey{bi, b * blockSize}, true
 		}
 	}
-	// 2. a new piece this peer has
+	// 2. a player waits for a piece whose blocks are all asked for: ask this peer too
+	if k, ok := t.watchDup(p); ok {
+		return k, true
+	}
+	// 3. a new piece this peer has
 	if i, untouched := t.pickNew(p); i >= 0 {
 		if ps := t.newPiece(i); ps != nil {
 			return blockKey{i, 0}, true
@@ -224,7 +248,7 @@ func (t *torrent) nextBlock(p *tpeer) (blockKey, bool) {
 	} else if untouched || anyFree {
 		return blockKey{}, false // others have what's left: not the endgame yet
 	}
-	// 3. the endgame: every block left is asked for; ask this peer too (once more per block),
+	// 4. the endgame: every block left is asked for; ask this peer too (once more per block),
 	// the pieces closest to done first
 	var eg *pieceState
 	ei := -1
@@ -232,7 +256,7 @@ func (t *torrent) nextBlock(p *tpeer) (blockKey, bool) {
 		if ps.checking || ps.web || t.prio[i] == 0 || !p.have.has(i) {
 			continue
 		}
-		if eg == nil || t.prio[i] > t.prio[ei] || t.prio[i] == t.prio[ei] && ps.got > eg.got {
+		if eg == nil || t.pprio(i) > t.pprio(ei) || t.pprio(i) == t.pprio(ei) && ps.got > eg.got {
 			found := false
 			for b, st := range ps.blocks {
 				if _, mine := p.pending[blockKey{i, b * blockSize}]; st == 1 && ps.asked[b] < 2 && !mine {
@@ -269,9 +293,9 @@ func (t *torrent) pickNew(p *tpeer) (pick int, untouched bool) {
 			continue
 		}
 		untouched = true
-		if p.have.has(i) && t.prio[i] > top {
-			top = t.prio[i]
-			if top == prioEnds {
+		if p.have.has(i) && t.pprio(i) > top {
+			top = t.pprio(i)
+			if top == prioWatch {
 				break
 			}
 		}
@@ -280,7 +304,14 @@ func (t *torrent) pickNew(p *tpeer) (pick int, untouched bool) {
 		return -1, untouched
 	}
 	can := func(i int) bool {
-		return t.prio[i] == top && !t.have.has(i) && t.pieces[i] == nil && p.have.has(i)
+		return t.pprio(i) == top && !t.have.has(i) && t.pieces[i] == nil && p.have.has(i)
+	}
+	if top == prioWatch { // a player waits: strictly in order
+		for i := t.seqFrom; i < n; i++ {
+			if can(i) {
+				return i, true
+			}
+		}
 	}
 	if t.seq { // in order, but the rarest of the next few (one slow peer doesn't hold up the rest)
 		best, seen := -1, 0
@@ -320,10 +351,10 @@ func (t *torrent) pickNew(p *tpeer) (pick int, untouched bool) {
 // webSeedBetter orders pieces for web seeds: the most important first, then in order or the
 // most common (peers have the rare ones). Caller holds t.mu.
 func (t *torrent) webSeedBetter(i, j int) bool {
-	if t.prio[i] != t.prio[j] {
-		return t.prio[i] > t.prio[j]
+	if pi, pj := t.pprio(i), t.pprio(j); pi != pj {
+		return pi > pj
 	}
-	if t.seq {
+	if t.seq || t.pprio(i) == prioWatch {
 		return i < j
 	}
 	return t.avail[i] > t.avail[j]

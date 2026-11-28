@@ -155,6 +155,7 @@ function menuDefs() {
     [t("menu.file"), [
       menuItem(t("a.open"), "Enter", () => act("open"), { disabled: !one || one.status !== "completed" }),
       menuItem(t("a.openFolder"), "", () => act("folder"), { disabled: none }),
+      menuItem(t(one?.status === "completed" ? "ctx.play" : "ctx.watch"), "", () => watchDialog(one.id), { disabled: !one || !watchable(one) }),
       menuItem(t("a.properties"), "Alt+Enter", () => propsDialog(one), { disabled: !one }),
       SEP,
       menuItem(t("a.removeFromList"), "Del", () => removeSel(false), { disabled: none }),
@@ -954,6 +955,7 @@ $("#tablewrap").addEventListener("mousedown", e => { // empty space clears the s
 function rowOpen(id) {
   const d = S.byId.get(id); if (!d) return;
   if (d.status === "completed") api("action", { action: "open", ids: [id] });
+  else if (S.settings?.dblClickWatch && watchable(d)) watchDialog(id);
   else progressDialog(id);
 }
 function rowCtx(e) {
@@ -965,6 +967,7 @@ function rowCtx(e) {
   const items = [
     menuItem(t("a.open"), "Enter", () => act("open"), { disabled: !one || one.status !== "completed" }),
     menuItem(t("a.openFolder"), "", () => act("folder")),
+    ...(one && watchable(one) ? [menuItem(t(one.status === "completed" ? "ctx.play" : "ctx.watch"), "", () => watchDialog(one.id))] : []),
     menuItem(t("ctx.moveTo"), "", () => moveDialog(sl.map(d => d.id)), { disabled: sl.every(d => d.move) }),
     menuItem(t("ctx.showProgress"), "", () => sl.forEach(d => progressDialog(d.id)), { disabled: anyDone && sl.length === 1 && !(one.torrent && one.torrent.seeding) }),
     SEP,
@@ -1078,7 +1081,7 @@ function renderStatus() {
   const cap = capHeld();
   if (S.capWas === false && cap) { const m = t("n.capReached", { wait: fmtTime(S.cap.freeIn) || t("time.aMoment") }); note(m, "warn"); say(m, true); }
   S.capWas = cap;
-  document.title = S.totalSpeed > 0 ? t("app.titleSpeed", { speed: fmtSpeed(S.totalSpeed) }) : t("app.title");
+  if (!PLAYER) document.title = S.totalSpeed > 0 ? t("app.titleSpeed", { speed: fmtSpeed(S.totalSpeed) }) : t("app.title");
 }
 // patchHTML redraws a container in place, replacing only the parts that changed, so the numbers can tick
 // while a button in it (the profile menu, the quota) keeps the keyboard focus.
@@ -2218,6 +2221,7 @@ function progressDialog(id) {
       ${progressLimit}`,
     left: progressHide,
     buttons: [
+      ...(watchable(d) ? [{ label: t("w.watch"), fn: () => watchDialog(id) }] : []),
       { label: t("a.pause"), id: "pp", fn: () => { const x = S.byId.get(id); act(["downloading", "connecting", "queued"].includes(x?.status) ? "pause" : "start", [id]); } },
       { label: t("btn.cancel"), cancel: true, fn: el => { const x = S.byId.get(id); if (x && ["downloading", "connecting"].includes(x.status)) act("pause", [id]); el.close(); } },
     ],
@@ -2226,6 +2230,173 @@ function progressDialog(id) {
   wireProgress(el, id, d);
   S.progress.set(id, el);
   updateProgress(id);
+}
+// ------------------------------------------------------------------ watching while it downloads
+// The player plays a download's video or music through Zipline's /watch/ links (watch.go): a part that isn't
+// downloaded yet is fetched next and the video waits for it. Formats the window's browser can't play
+// (AC-3 or DTS sound, old AVI) are left to another player, through the same link.
+const MEDIA_EXT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mts|mpe?g|wmv|flv|3gp|ogv|mp3|m4a|m4b|aac|flac|ogg|oga|opus|wav|mka|wma)$/i;
+const watchable = d => d.torrent ? !d.torrent.needMeta : !d.kind && MEDIA_EXT.test(dname(d));
+const W_ICON = {
+  play: `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor"/></svg>`,
+  pause: `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>`,
+  sound: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>`,
+  muted: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>`,
+  full: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>`,
+  unfull: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>`,
+  link: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>`,
+};
+// watchDialog opens a download's player in a window of its own (watch.go), which can go anywhere on the
+// screen, and starts the download if it isn't running.
+async function watchDialog(id) {
+  const r = await api("watch/open", { id }).catch(e => ({ error: errText(e) }));
+  if (!r || r.error) toast(MESSAGES.en["w.err." + r?.error] ? t("w.err." + r.error) : (r?.error || ""), { kind: "warn" });
+}
+// PLAYER: this page is a player's window (/?player=<id>): the player fills it, and nothing else of the
+// app shows or answers keys here.
+const PLAYER = new URLSearchParams(location.search).get("player");
+let playerUp = false;
+if (PLAYER) {
+  document.body.classList.add("player-win");
+  addEventListener("keydown", e => { if (!e.target.closest?.(".w-win")) e.stopImmediatePropagation(); }, true);
+  for (const ev of ["paste", "drop"]) addEventListener(ev, e => e.stopImmediatePropagation(), true);
+}
+// playerBoot starts the player once the list has the download.
+function playerBoot() {
+  if (!PLAYER || playerUp || !S.byId.has(PLAYER)) return;
+  playerUp = true;
+  playerView(PLAYER);
+}
+async function playerView(id) {
+  const r = await api("watch", { id }).catch(e => ({ error: errText(e) }));
+  const files = r?.files || [];
+  let cur = files[0], st = null, hideAt = 0;
+  const pick = files.length > 1 ? `<select class="w-file" aria-label="${te("w.file")}">${files.map((f, i) => `<option value="${i}">${esc(f.name)}</option>`).join("")}</select>` : "";
+  const el = h(`<div class="w-win"><div class="w-stage" tabindex="0" aria-label="${te("w.player")}">
+      <video class="w-video" preload="auto" playsinline></video>
+      <div class="w-over" hidden><span class="w-spin spin" aria-hidden="true"></span><div class="w-msg" role="status"></div><div class="w-sub"></div></div>
+      <div class="w-note" role="status"></div>
+      <div class="w-ctl">
+        <div class="w-seek" role="slider" tabindex="0" aria-label="${te("w.position")}" aria-valuemin="0" aria-valuemax="100" title="${te("w.mapTip")}"><canvas class="w-map"></canvas></div>
+        <div class="w-row">
+          <button type="button" class="w-btn w-play">${W_ICON.play}</button>
+          <span class="w-time">0:00</span>
+          <span class="w-info"></span><span class="w-fill"></span>${pick}
+          <button type="button" class="w-btn w-copy" title="${te("w.copy")}" aria-label="${te("w.copy")}">${W_ICON.link}</button>
+          <button type="button" class="w-btn w-mute">${W_ICON.sound}</button>
+          <input type="range" class="w-vol" min="0" max="1" step="0.05" aria-label="${te("w.volume")}">
+          <button type="button" class="w-btn w-full">${W_ICON.full}</button>
+        </div>
+      </div>
+    </div></div>`);
+  document.body.appendChild(el);
+  const stage = $(".w-stage", el), v = $(".w-video", el), over = $(".w-over", el), note = $(".w-note", el), info = $(".w-info", el);
+  const seek = $(".w-seek", el), map = $(".w-map", el), playB = $(".w-play", el), muteB = $(".w-mute", el), vol = $(".w-vol", el), fullB = $(".w-full", el), time = $(".w-time", el);
+  let waiting = true, problem = "", started = false;
+  vol.value = localStorage.getItem("zl.vol") ?? "1"; v.volume = +vol.value; v.muted = localStorage.getItem("zl.muted") === "1";
+  stage.focus();
+  if (!cur) { problem = r?.error && MESSAGES.en["w.err." + r.error] ? t("w.err." + r.error) : t("w.cantPlay"); }
+
+  // what to say over the picture: waiting for a part (and about how long), paused, or that it can't play
+  const say = () => {
+    const x = S.byId.get(id);
+    if (!x && !problem) problem = t("w.err.gone");
+    const broke = !cur || !x || problem === t("w.cantPlay");
+    over.hidden = !(broke || waiting);
+    $(".w-spin", el).hidden = broke;
+    put(note, broke ? "" : problem);
+    if (cur) document.title = cur.name.split("/").pop();
+    if (broke) { put($(".w-msg", el), problem); $(".w-sub", el).textContent = ""; return; }
+    info.textContent = x.status === "completed" ? t("w.doneAll") : [t("w.done", { pct: fmtPct(Math.floor(pct(x)), 0) }), fmtSpeed(x.speed)].filter(Boolean).join(" · ");
+    if (!waiting) return;
+    const paused = x.status === "paused" || x.status === "error";
+    put($(".w-msg", el), paused ? t("w.paused") : started ? t("w.waiting") : t("w.starting"));
+    let sub = "";
+    if (!paused && x.status !== "completed") {
+      // what the player waits for, and a few seconds of the film beyond it (2 MB before its length is known)
+      const want = (st?.need || 0) + (v.duration > 0 ? cur.size / v.duration * 4 : 2 << 20);
+      const rate = st?.rate || x.speed; // (over HTTP, the one connection that turned to this part)
+      sub = rate >= 1 ? t("w.eta", { time: fmtTime(Math.max(1, want / rate)), speed: fmtSpeed(rate) }) : t("w.noData");
+    }
+    $(".w-sub", el).textContent = sub;
+  };
+  // the bar: the downloaded parts of the file (by place in the file, so roughly by time) and what has played
+  const draw = () => {
+    const w = map.clientWidth, hgt = map.clientHeight, dpr = devicePixelRatio || 1;
+    if (!w) return;
+    if (map.width !== Math.round(w * dpr) || map.height !== Math.round(hgt * dpr)) { map.width = Math.round(w * dpr); map.height = Math.round(hgt * dpr); }
+    const c = map.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, hgt);
+    c.fillStyle = "rgba(255,255,255,.22)"; c.fillRect(0, 0, w, hgt);
+    const parts = st?.parts || [], n = parts.length;
+    c.fillStyle = "#ffffff";
+    for (let i = 0; i < n; i++) if (parts[i]) { c.globalAlpha = parts[i] >= 100 ? .62 : .2 + parts[i] / 300; c.fillRect(i * w / n, 0, w / n + .6, hgt); }
+    c.globalAlpha = 1;
+    const at = v.duration > 0 ? v.currentTime / v.duration : 0;
+    c.fillStyle = getComputedStyle(el).getPropertyValue("--accent").trim() || "#71a5ff"; c.fillRect(0, 0, at * w, hgt);
+    seek.setAttribute("aria-valuenow", Math.round(at * 100));
+    seek.setAttribute("aria-valuetext", fmtDur(v.currentTime) + " / " + fmtDur(v.duration || 0));
+    time.textContent = v.duration > 0 ? fmtDur(v.currentTime) + " / " + fmtDur(v.duration) : fmtDur(v.currentTime);
+  };
+  const refresh = async () => {
+    if (!cur) return;
+    const s = await api("watch/state", { id, file: cur.file }).catch(() => null);
+    if (s && !s.error) { st = s; draw(); }
+    say();
+  };
+  S.playerDraw = say; // (redrawn with each update of the list)
+  const play = f => { cur = f; problem = ""; started = false; waiting = true; st = null; v.src = f.url; v.play().catch(() => {}); say(); refresh(); };
+  setInterval(refresh, 1000);
+
+  // controls
+  const label = (b, k) => { b.title = t(k); b.setAttribute("aria-label", t(k)); };
+  const setIcons = () => {
+    playB.innerHTML = v.paused ? W_ICON.play : W_ICON.pause; label(playB, v.paused ? "w.play" : "w.pause");
+    muteB.innerHTML = v.muted || v.volume === 0 ? W_ICON.muted : W_ICON.sound; label(muteB, v.muted ? "w.unmute" : "w.mute");
+    const fs = !!document.fullscreenElement;
+    fullB.innerHTML = fs ? W_ICON.unfull : W_ICON.full; label(fullB, fs ? "w.exitFull" : "w.full");
+  };
+  const toggle = () => { if (v.paused) v.play().catch(() => {}); else v.pause(); };
+  const full = () => document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : stage.requestFullscreen().catch(() => {});
+  const jump = s => { if (v.duration > 0) v.currentTime = Math.min(Math.max(0, v.currentTime + s), v.duration - .5); };
+  playB.onclick = toggle; fullB.onclick = full;
+  $(".w-copy", el).onclick = () => { if (cur) { navigator.clipboard?.writeText(location.origin + cur.url); toast(t("w.copied"), 6000); } };
+  muteB.onclick = () => { v.muted = !v.muted; localStorage.setItem("zl.muted", v.muted ? "1" : "0"); };
+  vol.oninput = () => { v.volume = +vol.value; v.muted = false; localStorage.setItem("zl.vol", vol.value); localStorage.setItem("zl.muted", "0"); };
+  // a click on the picture plays or pauses, a double click goes full screen (also while it's still waiting)
+  let clickT = 0;
+  for (const x of [v, over]) {
+    x.onclick = () => { clearTimeout(clickT); clickT = setTimeout(toggle, 220); };
+    x.ondblclick = () => { clearTimeout(clickT); full(); };
+  }
+  const seekTo = e => { const b = seek.getBoundingClientRect(); if (v.duration > 0) { v.currentTime = Math.min(Math.max(0, (e.clientX - b.left) / b.width), .999) * v.duration; draw(); } };
+  seek.onpointerdown = e => { seek.setPointerCapture(e.pointerId); seekTo(e); seek.onpointermove = seekTo; };
+  seek.onpointerup = () => { seek.onpointermove = null; };
+  el.addEventListener("keydown", e => {
+    e.stopPropagation(); // (the app's own keys don't work here: Delete mustn't remove a download)
+    if (e.target === vol || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
+    const k = { " ": toggle, k: toggle, f: full, m: () => muteB.onclick(), ArrowLeft: () => jump(-10), ArrowRight: () => jump(10), j: () => jump(-10), l: () => jump(10) }[e.key];
+    if (k && !(e.key === " " && e.target.tagName === "BUTTON")) { e.preventDefault(); k(); wake(); }
+  });
+  // the controls go away while it plays and the pointer rests on the picture
+  const wake = () => { stage.classList.remove("idle"); hideAt = Date.now() + 2500; };
+  stage.addEventListener("pointermove", wake);
+  stage.addEventListener("pointerleave", () => { hideAt = 0; });
+  setInterval(() => { if (!v.paused && !waiting && Date.now() > hideAt && !$(".w-ctl", el).matches(":hover, :focus-within")) stage.classList.add("idle"); }, 500);
+  document.addEventListener("fullscreenchange", () => { setIcons(); wake(); requestAnimationFrame(draw); });
+  for (const ev of ["play", "pause", "volumechange"]) v.addEventListener(ev, () => { setIcons(); if (ev === "pause") wake(); });
+  v.addEventListener("timeupdate", draw);
+  v.addEventListener("loadedmetadata", draw);
+  v.addEventListener("waiting", () => { waiting = true; wake(); say(); });
+  for (const ev of ["playing", "seeked", "canplay"]) v.addEventListener(ev, () => { if (ev === "playing") started = true; if (ev !== "canplay" || v.paused) waiting = false; say(); });
+  v.addEventListener("error", () => { if (cur) { problem = t("w.cantPlay"); say(); } });
+  // Chrome plays a video whose sound it can't decode without the sound: say so
+  v.addEventListener("timeupdate", () => {
+    if (!v.paused && v.currentTime > 3 && v.webkitAudioDecodedByteCount === 0 && v.webkitVideoDecodedByteCount > 0 && !problem) { problem = t("w.noSound"); say(); }
+  });
+  new ResizeObserver(draw).observe(map);
+  if (pick) $(".w-file", el).onchange = e => { play(files[+e.target.value]); stage.focus(); };
+  setIcons();
+  if (cur) play(cur); else say();
 }
 // srcNote says why a server of the progress window isn't used any more, or how many damaged pieces it sent.
 // (on a narrow window it goes on a line of its own)
@@ -2342,6 +2513,7 @@ function torrentProgress(id) {
       ${progressLimit}`,
     left: progressHide,
     buttons: [
+      ...(watchable(d) ? [{ label: t("w.watch"), fn: () => watchDialog(id) }] : []),
       { label: t("a.pause"), id: "pp", fn: () => {
         const x = S.byId.get(id); if (!x) return;
         if (x.torrent?.seeding) api("action", { action: "stopSharing", ids: [id] });
@@ -2864,6 +3036,8 @@ async function optionsDialog(tab = "general", focus = "") {
       <label class="chk"><input type="checkbox" id="o-done"> ${te("o.done")}</label>
       <label class="chk"><input type="checkbox" id="o-early"> ${te("o.early")}</label>
       <div class="hint indent-chk">${te("o.earlyHint")}</div>
+      <label class="chk"><input type="checkbox" id="o-dblwatch"> ${te("o.dblWatch")}</label>
+      <div class="hint indent-chk">${te("o.dblWatchHint")}</div>
       <label class="chk" id="o-tray-row"><input type="checkbox" id="o-tray"> ${te("o.tray")}</label>
       <div class="hint indent-chk" id="o-tray-hint">${te("o.trayHint")}</div>
       ${field(te("f.theme"), `<select class="inp fit" id="o-theme"><option value="">${te("o.themeSystem")}</option><option value="light">${te("o.themeLight")}</option><option value="dark">${te("o.themeDark")}</option></select>`, { cls: "gap-t" })}
@@ -3137,7 +3311,7 @@ async function optionsDialog(tab = "general", focus = "") {
       : t(mac ? "o.tAssocMac" : "o.tAssocNone");
   }).catch(() => {});
   el._assoc = () => assocWas;
-  $("#o-prog", el).checked = st.showProgressDialog; $("#o-done", el).checked = st.showCompleteDialog; $("#o-early", el).checked = st.earlyStart !== false;
+  $("#o-prog", el).checked = st.showProgressDialog; $("#o-done", el).checked = st.showCompleteDialog; $("#o-early", el).checked = st.earlyStart !== false; $("#o-dblwatch", el).checked = !!st.dblClickWatch;
   const updWas = (st.updates && st.updates.check) || "";
   $("#o-upd", el).checked = updWas === "on";
   const updState = () => { const u = S.update; $("#o-updst", el).textContent = u && u.version ? t("up.title", { version: u.version }) : u && u.checked ? t("o.updLast", { when: fmtDate(new Date(u.checked).toISOString()) }) : ""; };
@@ -3452,7 +3626,7 @@ async function optionsDialog(tab = "general", focus = "") {
     throw new Invalid();
   };
   async function save(el) {
-    st.showProgressDialog = $("#o-prog", el).checked; st.showCompleteDialog = $("#o-done", el).checked; st.earlyStart = $("#o-early", el).checked;
+    st.showProgressDialog = $("#o-prog", el).checked; st.showCompleteDialog = $("#o-done", el).checked; st.earlyStart = $("#o-early", el).checked; st.dblClickWatch = $("#o-dblwatch", el).checked;
     if ($("#o-upd", el).checked !== (updWas === "on")) st.updates = { check: $("#o-upd", el).checked ? "on" : "off" }; // (left as it was: still asked once)
     st.keepAwake = $("#o-awake", el).checked; st.startPaused = $("input[name=o-start]:checked", el).value === "paused";
     st.keys = { zipline: $("#o-kzip", el).value, browser: $("#o-kbr", el).value };
@@ -4406,6 +4580,7 @@ function connect() {
     for (const id of S.progress.keys()) updateProgress(id);
     $$(".dlg").forEach(d => d._draw && d._draw());
     powerUI();
+    if (PLAYER) { playerBoot(); S.playerDraw?.(); return; } // (a player's window: no notices or questions here)
     // notices
     const maxSeq = s.notices.reduce((a, n) => Math.max(a, n.seq), 0);
     if (S.lastSeq === null) S.lastSeq = maxSeq;
@@ -4607,7 +4782,7 @@ $("#statusbar").addEventListener("click", e => {
 });
 api("settings").then(s => {
   S.settings = s;
-  if (!(s.updates && s.updates.check)) askUpdates();
+  if (!(s.updates && s.updates.check) && !PLAYER) askUpdates();
   let theme = ""; try { theme = localStorage.getItem("zl.theme") || ""; } catch {}
   if ((s.theme || "") !== theme) { s.theme = theme; api("theme", { theme }).catch(() => {}); } // (a theme chosen before the app kept it)
 });

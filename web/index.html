@@ -184,6 +184,42 @@ button.node:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .bigbar{height:18px;border-radius:5px;background:var(--barBg);overflow:hidden;margin:14px 0 8px;border:1px solid var(--line2)}
 .bigbar i{display:block;height:100%;background:var(--bar);transition:width var(--t-slow)}
 canvas.segmap{width:100%;height:16px;border-radius:4px;border:1px solid var(--line2);display:block}
+/* the player's window (watching while it downloads, /?player=…): the picture fills the window, on black, so
+   its controls use fixed light colours */
+body.player-win{background:#000;overflow:hidden}
+body.player-win > :not(.w-win):not(#toasts){display:none!important}
+.w-win{position:fixed;inset:0;background:#000;color:#fff}
+.w-stage{position:absolute;inset:0;background:#000;outline:none;container-type:inline-size}
+.w-video{display:block;width:100%;height:100%;object-fit:contain;cursor:pointer}
+.w-over{position:absolute;inset:0 0 64px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;text-align:center;background:rgba(0,0,0,.55);cursor:pointer}
+.w-over[hidden]{display:none}
+.w-over .spin{width:28px;height:28px;border-width:3px;border-color:rgba(255,255,255,.3);border-top-color:#fff}
+.w-msg{font-size:16px;font-weight:600;max-width:560px}
+.w-sub{font-size:13px;color:#d7dce4;font-variant-numeric:tabular-nums}
+.w-note:not(:empty){position:absolute;top:12px;left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);padding:8px 12px;border-radius:6px;background:rgba(0,0,0,.75);font-size:13px;text-align:center}
+.w-ctl{position:absolute;left:0;right:0;bottom:0;padding:22px 12px 6px;background:linear-gradient(transparent,rgba(0,0,0,.8));transition:opacity .2s}
+.w-stage.idle{cursor:none}
+.w-stage.idle .w-ctl,.w-stage.idle .w-note{opacity:0}
+.w-seek{height:14px;display:flex;align-items:center;cursor:pointer;touch-action:none;border-radius:3px}
+.w-map{display:block;width:100%;height:5px;border-radius:3px}
+.w-seek:hover .w-map,.w-seek:focus-visible .w-map{height:7px}
+.w-seek:focus-visible,.w-btn:focus-visible,.w-vol:focus-visible,.w-file:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.w-row{display:flex;align-items:center;gap:6px;margin-top:2px;min-width:0}
+.w-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:34px;height:34px;border:0;border-radius:6px;background:none;color:#fff;cursor:pointer;padding:0}
+.w-btn:hover{background:rgba(255,255,255,.16)}
+.w-time{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:4px}
+.w-info{font-size:12px;color:#c9cfd8;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;margin-left:10px}
+.w-fill{flex:1 1 auto}
+.w-file{max-width:240px;min-width:0;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:6px;padding:4px 6px;font:inherit;font-size:12px}
+.w-file option{color:#000}
+/* volume: a thin line with a small knob, like the position bar */
+.w-vol{-webkit-appearance:none;appearance:none;flex:none;width:84px;height:14px;background:none;cursor:pointer;margin:0 4px}
+.w-vol::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:rgba(255,255,255,.35)}
+.w-vol::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;margin-top:-4.5px;border-radius:50%;background:#fff;border:0}
+.w-vol::-moz-range-track{height:3px;border-radius:2px;background:rgba(255,255,255,.35)}
+.w-vol::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:0}
+@container (max-width:620px){.w-info{display:none}}
+@container (max-width:460px){.w-vol,.w-file{display:none}}
 .conns{margin-top:10px;max-height:150px;overflow:auto;border:1px solid var(--line2);border-radius:6px}
 .conns table td,.conns table th{padding:3px 8px;font-size:12px;height:auto}
 .conns thead th{position:sticky}

@@ -99,6 +99,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/torrent/assoc", s.auth(s.torrentAssoc))
 	mux.HandleFunc("/api/renew", s.auth(s.renew))
 	mux.HandleFunc("/api/checksum", s.auth(s.checksum))
+	mux.HandleFunc("/api/watch", s.auth(s.watchH))
+	mux.HandleFunc("/api/watch/state", s.auth(s.watchStateH))
+	mux.HandleFunc("/api/watch/open", s.auth(s.watchOpenH))
+	mux.HandleFunc("/watch/", s.watchServe) // (signed links: any player on this computer; watch.go)
 	mux.HandleFunc("/api/ext/refresh", s.ext(s.extRefresh))
 	mux.HandleFunc("/api/sound", s.auth(s.sound))
 	mux.HandleFunc("/api/ext/ping", s.ext(func(w http.ResponseWriter, r *http.Request) {

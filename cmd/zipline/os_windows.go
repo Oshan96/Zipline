@@ -92,10 +92,12 @@ func browserCandidates() []string {
 	return out
 }
 
-func openWindow(url string) {
+func openWindow(url string) { openWindowSized(url, "1180,720") }
+
+func openWindowSized(url, size string) {
 	for _, b := range browserCandidates() {
 		if _, err := os.Stat(b); err == nil {
-			if exec.Command(b, windowArgs(url)...).Start() == nil {
+			if exec.Command(b, windowArgsSized(url, size)...).Start() == nil {
 				return
 			}
 		}

@@ -78,7 +78,8 @@ type Settings struct {
 	SkipSites          []string        `json:"skipSites"` // the browser extension never takes downloads from these
 	Keys               KeySettings     `json:"keys"`
 	Sounds             SoundSettings   `json:"sounds"`
-	EarlyStart         bool            `json:"earlyStart"` // start downloading while the Add dialog is open
+	EarlyStart         bool            `json:"earlyStart"`    // start downloading while the Add dialog is open
+	DblClickWatch      bool            `json:"dblClickWatch"` // a double click on a video that's downloading plays it (watch.go)
 	Plan               PlanSettings    `json:"plan"`
 	Polite             bool            `json:"polite"`      // slow down when other apps or devices need the line
 	Multi              MultiNet        `json:"multi"`       // use several internet connections at once

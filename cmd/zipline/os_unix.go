@@ -56,11 +56,13 @@ func revealPath(p string) {
 	exec.Command("xdg-open", filepath.Dir(p)).Start()
 }
 
-func openWindow(url string) {
+func openWindow(url string) { openWindowSized(url, "1180,720") }
+
+func openWindowSized(url, size string) {
 	if runtime.GOOS == "darwin" {
 		for _, app := range []string{"Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"} {
 			if _, err := os.Stat("/Applications/" + app + ".app"); err == nil {
-				exec.Command("open", append([]string{"-na", app, "--args"}, windowArgs(url)...)...).Start()
+				exec.Command("open", append([]string{"-na", app, "--args"}, windowArgsSized(url, size)...)...).Start()
 				return
 			}
 		}
@@ -69,7 +71,7 @@ func openWindow(url string) {
 	}
 	for _, b := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"} {
 		if p, err := exec.LookPath(b); err == nil {
-			exec.Command(p, windowArgs(url)...).Start()
+			exec.Command(p, windowArgsSized(url, size)...).Start()
 			return
 		}
 	}

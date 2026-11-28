@@ -194,6 +194,11 @@ type Download struct {
 	distrust  map[string]bool      // addresses that sent damaged pieces
 	pc        *pieceChecker        // checks pieces as they complete (set under mu; piececheck.go)
 	hs        *hlsRun              // a stream's pieces while they download (hlsfetch.go)
+	watchAt   int64                // a player reads from here (guarded by mu; watch.go)
+	watching  bool                 // …until watchTill (guarded by mu)
+	watchTill time.Time
+	watchHand *Segment      // the player's segment, handed to a connection that turns to it (guarded by mu)
+	kick      chan struct{} // asks runWorkers for a connection to where a player reads (watch.go)
 
 	// Provisional: started while the Add dialog is still open (Options → General). Hidden
 	// from the list until confirmed; dropped if the dialog goes away.
@@ -1278,6 +1283,7 @@ func (m *Manager) runWorkers(ctx context.Context, cancel context.CancelFunc, d *
 		return true
 	}
 
+	kick := d.kickChan()
 	g := newGrower(conns)
 	start(first, body)
 	for live < g.target && add() {
@@ -1313,6 +1319,10 @@ func (m *Manager) runWorkers(ctx context.Context, cancel context.CancelFunc, d *
 			}
 		case <-stopped:
 			stopped = nil // the connections notice by themselves
+		case <-kick: // a player waits for a part nobody is fetching: one connection more, if a server takes it
+			if !failed && !gaveUp && live < g.target+watchExtra {
+				add()
+			}
 		case now := <-tick.C:
 			done := atomic.LoadInt64(&d.done)
 			speed := float64(done-lastDone) / max(now.Sub(lastAt).Seconds(), 0.001)
@@ -1468,6 +1478,11 @@ func (m *Manager) finish(ctx context.Context, d *Download) error {
 // take more than splitAhead seconds at that segment's speed; while the speed isn't known yet
 // (a young segment) each half just has to be at least minSplit. Caller holds d.mu.
 func (d *Download) nextSegment() *Segment {
+	if s := d.watchSegment(); s != nil { // a player waits for it (watch.go)
+		s.active = true
+		s.t0, s.p0 = time.Now(), s.Pos
+		return s
+	}
 	for _, s := range d.Segments {
 		if !s.active && s.Pos <= s.End {
 			s.active = true
@@ -1539,6 +1554,19 @@ func (m *Manager) worker(ctx context.Context, cancel context.CancelFunc, d *Down
 		d.mu.Unlock()
 		progressed := err != nil && gained >= 64<<10 // dropped after real progress: a flaky line, not a dead server
 		body = nil
+		if errors.Is(err, errWatchTurn) { // on to the part a player waits for (watch.go)
+			tries, fails = 0, 0
+			d.mu.Lock()
+			seg.state = ""
+			if d.watchHand != nil {
+				seg, d.watchHand = d.watchHand, nil
+				seg.t0, seg.p0 = time.Now(), seg.Pos
+			} else {
+				seg.active = true // (taken meanwhile: carry on with its own)
+			}
+			d.mu.Unlock()
+			continue
+		}
 		if err == nil {
 			tries, fails = 0, 0
 			d.mu.Lock()
@@ -1693,10 +1721,14 @@ func (m *Manager) fetch(ctx context.Context, d *Download, f *os.File, seg *Segme
 			}
 			seg.Pos = np
 			fin := seg.Pos > seg.End
+			turn := !fin && d.watching && d.turnToWatch(seg) // a player waits for a part no connection fetches (watch.go)
 			d.mu.Unlock()
 			atomic.AddInt64(&d.done, np-pos)
 			if !d.pc.wrote(body, pos, np) && !fin { // (piececheck.go)
 				return errDropped
+			}
+			if turn {
+				return errWatchTurn
 			}
 			if fin {
 				if rerr == nil {
