@@ -155,7 +155,7 @@ function menuDefs() {
     [t("menu.file"), [
       menuItem(t("a.open"), "Enter", () => act("open"), { disabled: !one || one.status !== "completed" }),
       menuItem(t("a.openFolder"), "", () => act("folder"), { disabled: none }),
-      menuItem(t("ctx.watch"), "", () => watchDialog(one.id), { disabled: !one || !watchable(one) }),
+      menuItem(t(one?.status === "completed" ? "ctx.play" : "ctx.watch"), "", () => watchDialog(one.id), { disabled: !one || !watchable(one) }),
       menuItem(t("a.properties"), "Alt+Enter", () => propsDialog(one), { disabled: !one }),
       SEP,
       menuItem(t("a.removeFromList"), "Del", () => removeSel(false), { disabled: none }),
@@ -967,7 +967,7 @@ function rowCtx(e) {
   const items = [
     menuItem(t("a.open"), "Enter", () => act("open"), { disabled: !one || one.status !== "completed" }),
     menuItem(t("a.openFolder"), "", () => act("folder")),
-    ...(one && watchable(one) ? [menuItem(t("ctx.watch"), "", () => watchDialog(one.id))] : []),
+    ...(one && watchable(one) ? [menuItem(t(one.status === "completed" ? "ctx.play" : "ctx.watch"), "", () => watchDialog(one.id))] : []),
     menuItem(t("ctx.moveTo"), "", () => moveDialog(sl.map(d => d.id)), { disabled: sl.every(d => d.move) }),
     menuItem(t("ctx.showProgress"), "", () => sl.forEach(d => progressDialog(d.id)), { disabled: anyDone && sl.length === 1 && !(one.torrent && one.torrent.seeding) }),
     SEP,
