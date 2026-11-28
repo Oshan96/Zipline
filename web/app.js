@@ -155,6 +155,7 @@ function menuDefs() {
     [t("menu.file"), [
       menuItem(t("a.open"), "Enter", () => act("open"), { disabled: !one || one.status !== "completed" }),
       menuItem(t("a.openFolder"), "", () => act("folder"), { disabled: none }),
+      menuItem(t("ctx.watch"), "", () => watchDialog(one.id), { disabled: !one || !watchable(one) }),
       menuItem(t("a.properties"), "Alt+Enter", () => propsDialog(one), { disabled: !one }),
       SEP,
       menuItem(t("a.removeFromList"), "Del", () => removeSel(false), { disabled: none }),
@@ -965,6 +966,7 @@ function rowCtx(e) {
   const items = [
     menuItem(t("a.open"), "Enter", () => act("open"), { disabled: !one || one.status !== "completed" }),
     menuItem(t("a.openFolder"), "", () => act("folder")),
+    ...(one && watchable(one) ? [menuItem(t("ctx.watch"), "", () => watchDialog(one.id))] : []),
     menuItem(t("ctx.moveTo"), "", () => moveDialog(sl.map(d => d.id)), { disabled: sl.every(d => d.move) }),
     menuItem(t("ctx.showProgress"), "", () => sl.forEach(d => progressDialog(d.id)), { disabled: anyDone && sl.length === 1 && !(one.torrent && one.torrent.seeding) }),
     SEP,
@@ -2226,6 +2228,52 @@ function progressDialog(id) {
   wireProgress(el, id, d);
   S.progress.set(id, el);
   updateProgress(id);
+}
+// ------------------------------------------------------------------ watching while it downloads
+// The player plays a download's video or music through Zipline's /watch/ links (watch.go): a part that isn't
+// downloaded yet is fetched next and the video waits for it. Formats the window's browser can't play
+// (AC-3 or DTS sound, old AVI) are left to another player, through the same link.
+const MEDIA_EXT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|mts|mpe?g|wmv|flv|3gp|ogv|mp3|m4a|m4b|aac|flac|ogg|oga|opus|wav|mka|wma)$/i;
+const watchable = d => d.torrent ? !d.torrent.needMeta : !d.kind && MEDIA_EXT.test(dname(d));
+async function watchDialog(id) {
+  const key = "watch-" + id;
+  const open = document.querySelector(`dialog.dlg[data-key="${key}"]`);
+  if (open) { raiseDialog(open); return; }
+  const r = await api("watch", { id, start: true }).catch(e => ({ error: errText(e) }));
+  if (!r || r.error) { toast(MESSAGES.en["w.err." + r?.error] ? t("w.err." + r.error) : (r?.error || ""), { kind: "warn" }); return; }
+  const d = S.byId.get(id); if (!d) return;
+  const files = r.files;
+  let cur = files[0];
+  const pick = files.length > 1 ? `<label class="w-pick">${te("w.file")} <select class="w-file">${files.map((f, i) => `<option value="${i}">${esc(f.name)}</option>`).join("")}</select></label>` : "";
+  const el = dialog({
+    key, title: th("w.title", { name: nm(dname(d)) }), width: 860, modal: false, focus: "dialog",
+    body: `${pick}<video class="w-video" controls autoplay preload="auto"></video><div class="w-note" role="status"></div><div class="w-state"></div>`,
+    buttons: [
+      { label: t("w.copy"), fn: () => { navigator.clipboard?.writeText(location.origin + cur.url); toast(t("w.copied"), 6000); } },
+      { label: t("btn.close"), cancel: true, fn: el => el.close() },
+    ],
+    onClose: () => { v.pause(); v.removeAttribute("src"); v.load(); clearInterval(sound); }, // (lets go of the connection)
+  });
+  const v = $(".w-video", el), note = $(".w-note", el), state = $(".w-state", el);
+  let waiting = false, problem = "";
+  const say = () => {
+    const x = S.byId.get(id);
+    put(note, problem || (waiting ? (x && x.status === "paused" ? t("w.paused") : t("w.waiting")) : ""));
+    if (!x) return;
+    const p = pct(x);
+    state.textContent = x.status === "completed" ? t("w.doneAll") : [t("w.done", { pct: fmtPct(Math.floor(p), 0) }), fmtSpeed(x.speed)].filter(Boolean).join(" · ");
+  };
+  el._draw = say;
+  const play = f => { cur = f; problem = ""; v.src = f.url; say(); };
+  v.addEventListener("waiting", () => { waiting = true; say(); });
+  for (const ev of ["playing", "canplay", "seeked"]) v.addEventListener(ev, () => { waiting = false; say(); });
+  v.addEventListener("error", () => { problem = t("w.cantPlay"); say(); });
+  // Chrome plays a video whose sound it can't decode without the sound: say so
+  const sound = setInterval(() => {
+    if (!v.paused && v.currentTime > 3 && v.webkitAudioDecodedByteCount === 0 && v.webkitVideoDecodedByteCount > 0 && !problem) { problem = t("w.noSound"); say(); }
+  }, 1000);
+  if (pick) $(".w-file", el).onchange = e => play(files[+e.target.value]);
+  play(cur);
 }
 // srcNote says why a server of the progress window isn't used any more, or how many damaged pieces it sent.
 // (on a narrow window it goes on a line of its own)
