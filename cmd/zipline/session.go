@@ -152,11 +152,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		sec.sessions[id] = sec.now()
 		sec.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, loginTo(r), http.StatusSeeOther)
 		return
 	}
 	if s.windowSession(r) { // a used code reloaded in a window that's signed in
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, loginTo(r), http.StatusSeeOther)
 		return
 	}
 	s.lockedPage(w, http.StatusForbidden)

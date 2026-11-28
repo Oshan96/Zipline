@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -529,6 +530,44 @@ func (s *Server) watchStateH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, st)
+}
+
+// ---------------------------------------------------------------- the player's own window
+
+// The player opens in a browser window of its own (like Zipline's window), so it can go anywhere
+// on the screen and the picture fills it. It signs in with a one-time code like any window, and
+// the sign-in sends it on to /?player=<id> (loginTo).
+
+var playerTo = regexp.MustCompile(`^/\?player=[0-9A-Za-z_-]{1,64}$`)
+
+// loginTo is where a window goes once it's signed in: the player's page when its sign-in link
+// asked for it (and nothing else: no other address can be slipped in), else the app.
+func loginTo(r *http.Request) string {
+	if to := r.URL.Query().Get("to"); playerTo.MatchString(to) {
+		return to
+	}
+	return "/"
+}
+
+// openPlayer opens the player's window (tests catch it instead).
+var openPlayer = func(u string) { go openWindowSized(u, "1040,640") }
+
+// watchOpenH opens the player for a download in its own window, starting the download.
+func (s *Server) watchOpenH(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if readJSON(r, &req) != nil || req.ID == "" || !playerTo.MatchString("/?player="+req.ID) {
+		http.Error(w, "bad request", 400)
+		return
+	}
+	if _, err := s.m.watchFiles(req.ID); err != nil {
+		writeJSON(w, map[string]any{"error": err.Error()})
+		return
+	}
+	s.m.watchStart(req.ID)
+	openPlayer(s.loginURL() + "&to=" + url.QueryEscape("/?player="+req.ID))
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // ---------------------------------------------------------------- torrents

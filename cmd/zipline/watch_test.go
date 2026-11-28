@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -233,5 +234,43 @@ func TestWatchStateParts(t *testing.T) {
 	m.mu.Unlock()
 	if st, _ = m.watchState("v2", 0); st.Parts[watchParts-1] != 100 {
 		t.Fatal("a finished file isn't all downloaded")
+	}
+}
+
+// Watch opens the player's own window, signed in and sent on to the player, and a sign-in link
+// can't be made to go anywhere else.
+func TestWatchOpensItsOwnWindow(t *testing.T) {
+	m := newTestManager(t)
+	s := &Server{m: m, token: "t"}
+	h := s.routes()
+	m.mu.Lock()
+	d := &Download{ID: "v3", FileName: "c.webm", Dir: t.TempDir(), Size: 10, Status: StCompleted}
+	m.list = append(m.list, d)
+	m.byID[d.ID] = d
+	m.mu.Unlock()
+	var opened string
+	was := openPlayer
+	openPlayer = func(u string) { opened = u }
+	defer func() { openPlayer = was }()
+
+	b, _ := json.Marshal(map[string]any{"id": "v3"})
+	req := httptest.NewRequest("POST", "http://127.0.0.1/api/watch/open", bytes.NewReader(b))
+	req.Header.Set("X-Token", "t")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(opened, "/login?c=") || !strings.Contains(opened, "to=%2F%3Fplayer%3Dv3") {
+		t.Fatalf("%d %s, opened %q", rec.Code, rec.Body, opened)
+	}
+	u := strings.TrimPrefix(opened, appURL[:len(appURL)-1])
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "http://127.0.0.1"+u, nil))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/?player=v3" {
+		t.Fatalf("sign-in: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, to := range []string{"//evil.example/", "https://evil.example/", "/?player=v3&x=1", "/settings"} {
+		r := httptest.NewRequest("GET", "http://127.0.0.1/login?to="+url.QueryEscape(to), nil)
+		if got := loginTo(r); got != "/" {
+			t.Errorf("sign-in sent on to %q for %q", got, to)
+		}
 	}
 }

@@ -102,7 +102,7 @@ const MESSAGES = {
     "w.starting": "Getting the start of the video…",
     "w.eta": "About {time} at {speed}", "w.noData": "Nothing is arriving yet: waiting for the download to find a source",
     // ---- watching while it downloads (the player)
-    "w.title": "Watch: {name}", "w.file": "File", "w.copy": "Copy link for another player",
+    "w.file": "File", "w.copy": "Copy link for another player",
     "w.copied": "Link copied. Paste it into VLC, mpv or another player on this computer; it works until Zipline quits.",
     "w.waiting": "Waiting for this part to download…", "w.paused": "The download is paused: resume it to keep watching.",
     "w.done": "Downloaded {pct}", "w.doneAll": "Downloaded",

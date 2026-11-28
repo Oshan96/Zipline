@@ -34,8 +34,10 @@ var appPort = func() int {
 // browser (its downloads tray, extensions, sign-in prompts) never shows up inside Zipline.
 var windowProfile string
 
-func windowArgs(url string) []string {
-	args := []string{"--app=" + url, "--window-size=1180,720", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-extensions"}
+// windowArgsSized is the browser command line for an app window of a size ("width,height"):
+// Zipline's window, or the player's.
+func windowArgsSized(url, size string) []string {
+	args := []string{"--app=" + url, "--window-size=" + size, "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-extensions"}
 	if windowProfile != "" {
 		args = append([]string{"--user-data-dir=" + windowProfile}, args...)
 	}
