@@ -285,10 +285,22 @@ type watchReader struct {
 	f      *os.File
 	told   int64 // where the download was last told the player reads (-1: not yet)
 	toldAt time.Time
+	waitAt atomic.Int64 // where it waits for bytes to arrive (-1: it doesn't)
 }
 
+// watchers are the players reading now (the window's player says where one waits).
+var watchers = struct {
+	sync.Mutex
+	m map[*watchReader]bool
+}{m: map[*watchReader]bool{}}
+
 func newWatchReader(ctx context.Context, src *watchSrc) *watchReader {
-	return &watchReader{ctx: ctx, src: src, told: -1}
+	r := &watchReader{ctx: ctx, src: src, told: -1}
+	r.waitAt.Store(-1)
+	watchers.Lock()
+	watchers.m[r] = true
+	watchers.Unlock()
+	return r
 }
 
 func (r *watchReader) Seek(off int64, whence int) (int64, error) {
@@ -323,14 +335,17 @@ func (r *watchReader) Read(p []byte) (int, error) {
 		}
 		if got > 0 {
 			n = got
+			r.waitAt.Store(-1)
 			break
 		}
+		r.waitAt.Store(r.pos)
 		if tick == nil {
 			tick = time.NewTicker(watchPoll)
 			defer tick.Stop()
 		}
 		select {
 		case <-r.ctx.Done():
+			r.waitAt.Store(-1)
 			return 0, r.ctx.Err()
 		case <-tick.C:
 		}
@@ -376,6 +391,9 @@ func (r *watchReader) readAt(p []byte) (int, error) {
 }
 
 func (r *watchReader) Close() {
+	watchers.Lock()
+	delete(watchers.m, r)
+	watchers.Unlock()
 	if r.f != nil {
 		r.f.Close()
 		r.f = nil
@@ -388,6 +406,129 @@ func abs64(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// ---------------------------------------------------------------- what the window's player shows
+
+const watchParts = 400 // the downloaded-parts bar's resolution
+
+// WatchState is what the window's player shows: which parts of the file are downloaded, and how
+// much a waiting player still needs before it can go on.
+type WatchState struct {
+	Parts []int `json:"parts"`          // per 1/watchParts of the file: percent downloaded
+	Wait  bool  `json:"wait"`           // a player waits for bytes
+	At    int64 `json:"at,omitempty"`   // …from here
+	Need  int64 `json:"need,omitempty"` // …and this many must arrive first (a torrent's piece is checked whole)
+	Rate  int64 `json:"rate,omitempty"` // HTTP: bytes a second of the connection that brings the player's part (0: not known)
+}
+
+func (m *Manager) watchState(id string, file int) (*WatchState, error) {
+	s, err := m.watchSource(id, file)
+	if err != nil {
+		return nil, err
+	}
+	st := &WatchState{Parts: make([]int, watchParts)}
+	st.At = -1
+	watchers.Lock()
+	for r := range watchers.m {
+		if at := r.waitAt.Load(); at >= 0 && r.src.id == id && r.src.file == file && (st.At < 0 || at < st.At) {
+			st.At = at
+		}
+	}
+	watchers.Unlock()
+	st.Wait = st.At >= 0
+	if !st.Wait {
+		st.At = 0
+	}
+	bytes := make([]int64, watchParts)
+	add := func(a, b int64) { // [a, b) of the file is downloaded
+		a, b = max(a, 0), min(b, s.size)
+		for a < b {
+			i := min(a*watchParts/s.size, watchParts-1)
+			end := min(b, (i+1)*s.size/watchParts)
+			if end <= a { // (rounding at a part's edge)
+				end = min(b, a+1)
+			}
+			bytes[i] += end - a
+			a = end
+		}
+	}
+	m.mu.Lock()
+	d := m.byID[id]
+	if d == nil {
+		m.mu.Unlock()
+		return nil, errWatchGone
+	}
+	switch {
+	case d.Status == StCompleted:
+		m.mu.Unlock()
+		add(0, s.size)
+	case s.mi == nil:
+		d.mu.Lock()
+		if len(d.Segments) == 0 {
+			add(0, atomic.LoadInt64(&d.done))
+		}
+		now := time.Now()
+		for _, sg := range d.Segments {
+			add(sg.Start, min(sg.Pos, sg.End+1))
+			if at := st.At; st.Wait && sg.active && at >= sg.Start && at <= sg.End {
+				_, rate := sg.eta(now)
+				st.Rate = int64(rate)
+			}
+		}
+		d.mu.Unlock()
+		m.mu.Unlock()
+	default:
+		t := m.torrents[id]
+		var have bitfield
+		if t == nil && d.Torrent != nil {
+			have = bitfield(d.Torrent.Have)
+		}
+		m.mu.Unlock()
+		pl := s.mi.PieceLen
+		first, last := s.foff/pl, (s.foff+s.size-1)/pl
+		if t != nil {
+			t.mu.Lock()
+			have = t.have.clone()
+			if st.Wait {
+				p := int((s.foff + st.At) / pl)
+				st.Need = s.mi.PieceSize(p) - (s.foff+st.At)%pl
+				if ps := t.pieces[p]; ps != nil {
+					st.Need = max(0, s.mi.PieceSize(p)-int64(ps.got)*blockSize)
+				}
+			}
+			t.mu.Unlock()
+		}
+		for p := first; p <= last; p++ {
+			if have.has(int(p)) {
+				add(p*pl-s.foff, (p+1)*pl-s.foff)
+			}
+		}
+	}
+	for i, n := range bytes {
+		part := (int64(i+1)*s.size)/watchParts - int64(i)*s.size/watchParts
+		if part > 0 {
+			st.Parts[i] = int(min(100, n*100/part))
+		}
+	}
+	return st, nil
+}
+
+func (s *Server) watchStateH(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID   string `json:"id"`
+		File int    `json:"file"`
+	}
+	if readJSON(r, &req) != nil || req.ID == "" {
+		http.Error(w, "bad request", 400)
+		return
+	}
+	st, err := s.m.watchState(req.ID, req.File)
+	if err != nil {
+		writeJSON(w, map[string]any{"error": "gone"})
+		return
+	}
+	writeJSON(w, st)
 }
 
 // ---------------------------------------------------------------- torrents

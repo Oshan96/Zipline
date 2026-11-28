@@ -169,7 +169,10 @@ The browser extension puts a "Download video" button on video players and lists 
 
 ### Watching while it downloads
 
-Right-click a video or music file that's downloading (a plain file or a torrent) and choose **Watch while downloading**. Zipline starts it if it isn't running and plays it in a player of its own, beside the list: you can start watching almost at once, and jump anywhere in it.
+Right-click a video or music file that's downloading (a plain file or a torrent) and choose **Watch while downloading**, or press **Watch** in its progress window. Zipline starts it if it isn't running and plays it in a player of its own, beside the list: you can start watching almost at once, and jump anywhere in it. Options → General can make a double click on a downloading video play it too (instead of showing its progress).
+
+- **The player's bar shows what's downloaded:** the lighter parts are on disk, placed by where they are in the file, so roughly where they are in the film. While it waits, the player says for what (the start of the video, or the part you jumped to) and about how long that takes at the current speed.
+- **Keys:** Space or K plays and pauses, ← and → (or J and L) jump 10 seconds, M mutes, F or a double click on the picture goes full screen (also before it starts playing). In full screen the controls hide while the pointer rests. The browser itself shows "press Esc to exit full screen" with Zipline's address for a few seconds: no page can hide that notice.
 
 - **What comes next is what you watch.** The part the player needs is downloaded first. A torrent fetches the pieces just ahead of where you are, in order, before anything else (and asks a second peer for a piece that's slow to come); a download over HTTP turns one of its connections to where you are, keeping to the connections the server allows. When you jump to a part that isn't downloaded yet, the player says it's waiting for it, and plays as soon as it arrives. Once you've stopped watching, the download goes back to its usual order.
 - **A torrent with several files:** choose which one to play in the player.

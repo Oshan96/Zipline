@@ -207,3 +207,31 @@ func TestPickerWatchFirst(t *testing.T) {
 		t.Fatalf("ready %d in a missing piece", g)
 	}
 }
+
+// The player's bar: which parts of the file are downloaded.
+func TestWatchStateParts(t *testing.T) {
+	m := newTestManager(t)
+	size := int64(watchParts * 1000)
+	d := &Download{ID: "v2", FileName: "b.mp4", Dir: t.TempDir(), Size: size, Status: StPaused, Segments: []*Segment{
+		{Start: 0, End: size/2 - 1, Pos: size / 4},          // the first quarter
+		{Start: size / 2, End: size - 1, Pos: size/2 + 500}, // half of one part
+	}}
+	m.mu.Lock()
+	m.list = append(m.list, d)
+	m.byID[d.ID] = d
+	m.mu.Unlock()
+	st, err := m.watchState("v2", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := watchParts / 4
+	if st.Parts[0] != 100 || st.Parts[q-1] != 100 || st.Parts[q] != 0 || st.Parts[watchParts/2] != 50 || st.Parts[watchParts-1] != 0 || st.Wait {
+		t.Fatalf("parts %v…, wait %v", st.Parts[:4], st.Wait)
+	}
+	m.mu.Lock()
+	d.Status = StCompleted
+	m.mu.Unlock()
+	if st, _ = m.watchState("v2", 0); st.Parts[watchParts-1] != 100 {
+		t.Fatal("a finished file isn't all downloaded")
+	}
+}
